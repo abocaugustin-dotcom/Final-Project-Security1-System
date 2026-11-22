@@ -1,0 +1,7 @@
+includes/secrets.php
+data/*.sqlite
+data/mail/
+data/*.log
+.idea/
+.vscode/
+*.tmp
