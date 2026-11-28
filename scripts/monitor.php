@@ -33,17 +33,18 @@ echo "----------------------------------------\n";
 
 $ipRows = db()->prepare(
     "SELECT ip_address, COUNT(*) AS total FROM activity_logs
-     WHERE event_type IN ('login_fail','otp_fail','security_answer_fail') AND created_at >= ?
-     GROUP BY ip_address HAVING total >= 10"
+     WHERE event_type IN ('LOGIN_FAILED','OTP_FAILED','login_fail','otp_fail','security_answer_fail')
+       AND created_at >= ?
+     GROUP BY ip_address HAVING COUNT(*) >= 10"
 );
-$ipRows->execute([$since]);
+$ipRows->execute([gmdate('c', time() - 600)]);
 foreach ($ipRows as $row) {
     add_flag('IP over threshold', (string) $row['ip_address'], $row['total'] . ' failures in 24h window sampled');
 }
 
 $targetRows = db()->prepare(
     "SELECT username, COUNT(DISTINCT ip_address) AS ips FROM activity_logs
-     WHERE event_type = 'login_fail' AND created_at >= ? AND username <> ''
+     WHERE event_type IN ('LOGIN_FAILED','login_fail') AND created_at >= ? AND username <> ''
      GROUP BY username HAVING ips >= 3"
 );
 $targetRows->execute([$since]);
@@ -53,17 +54,17 @@ foreach ($targetRows as $row) {
 
 $otpRows = db()->prepare(
     "SELECT username, COUNT(*) AS total FROM activity_logs
-     WHERE event_type = 'otp_fail' AND created_at >= ?
+     WHERE event_type IN ('OTP_FAILED','otp_fail') AND created_at >= ?
      GROUP BY username HAVING total >= 5"
 );
 $otpRows->execute([gmdate('c', time() - 600)]);
 foreach ($otpRows as $row) {
-    add_flag('OTP guessing', (string) $row['username'], $row['total'] . ' wrong OTPs in 10 minutes');
+    add_flag('OTP guessing', (string) $row['username'], $row['total'] . ' wrong one-time PINs in 10 minutes');
 }
 
 $offHours = db()->prepare(
     "SELECT username, created_at FROM activity_logs
-     WHERE event_type = 'login_success' AND created_at >= ?"
+     WHERE event_type IN ('LOGIN_SUCCESS','login_success') AND created_at >= ?"
 );
 $offHours->execute([$since]);
 foreach ($offHours as $row) {

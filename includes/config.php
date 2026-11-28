@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
+$outsideLog = dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'logs' . DIRECTORY_SEPARATOR . 'stitching_atelier.log';
+if (is_dir(dirname($outsideLog))) {
+    ini_set('error_log', $outsideLog);
+}
 
 const SYSTEM_NAME = 'Stitching Atelier';
 const USERNAME_MIN = 6;
@@ -48,7 +52,8 @@ const SPECIALIZATIONS = [
     'Barong and Formal Wear',
 ];
 
-$secretsFile = __DIR__ . DIRECTORY_SEPARATOR . 'secrets.php';
+$outsideSecrets = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'atelier-secrets.php';
+$secretsFile = is_file($outsideSecrets) ? $outsideSecrets : (__DIR__ . DIRECTORY_SEPARATOR . 'secrets.php');
 if (!is_file($secretsFile)) {
     $generatedKey = bin2hex(random_bytes(32));
     $payload = "<?php\ndeclare(strict_types=1);\n\nreturn [\n"
@@ -273,6 +278,12 @@ function bootstrap_schema(PDO $pdo, bool $mysql): void
         'lockout_until' => 'INT NOT NULL DEFAULT 0',
         'consent_at' => "VARCHAR(40) NOT NULL DEFAULT ''",
         'last_name' => "VARCHAR(50) NOT NULL DEFAULT ''",
+        'purok' => "VARCHAR(50) NOT NULL DEFAULT ''",
+        'barangay' => "VARCHAR(50) NOT NULL DEFAULT ''",
+        'municipality' => "VARCHAR(50) NOT NULL DEFAULT ''",
+        'province' => "VARCHAR(50) NOT NULL DEFAULT ''",
+        'country' => "VARCHAR(50) NOT NULL DEFAULT ''",
+        'zip_code' => "VARCHAR(4) NOT NULL DEFAULT ''",
     ];
     foreach ($columns as $name => $def) {
         try {
@@ -442,8 +453,19 @@ function current_user(): ?array
     return $user ?: null;
 }
 
+function no_store(): void
+{
+    if (headers_sent()) {
+        return;
+    }
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    header('Expires: 0');
+}
+
 function require_login(): array
 {
+    no_store();
     $user = current_user();
     if (!$user) {
         redirect('login.php');
@@ -453,11 +475,23 @@ function require_login(): array
 
 function require_admin(): array
 {
+    no_store();
+    if (empty($_SESSION['user_id'])) {
+        log_event('ADMIN_ACCESS_DENIED', null, '', false, 'No session');
+        redirect('login.php');
+    }
     $user = require_login();
     if (($user['role'] ?? '') !== 'admin') {
+        log_event('ADMIN_ACCESS_DENIED', (int) $user['id'], (string) $user['username'], false, 'Not an administrator');
         redirect('dashboard.php');
     }
     return $user;
+}
+
+function ph_now(): string
+{
+    $dt = new DateTime('now', new DateTimeZone('Asia/Manila'));
+    return $dt->format('Y-m-d H:i:s') . ' PHT';
 }
 
 function enforce_idle_timeout(): void
@@ -504,8 +538,63 @@ function valid_name(string $value, bool $required): ?string
     if (strlen($value) < NAME_MIN || strlen($value) > NAME_MAX) {
         return 'Must be 2 to 50 characters.';
     }
-    if (preg_match('/\s{2,}/', $value) || !preg_match('/^[A-Za-zÑñ][A-Za-zÑñ .\-]*$/', $value)) {
-        return 'Use letters, spaces, periods, or hyphens only.';
+    if (preg_match('/\s{2,}/', $value)) {
+        return 'Do not use double spaces.';
+    }
+    if (!preg_match('/^[A-Za-zÑñ ]+$/u', $value)) {
+        return 'Use letters and single spaces only.';
+    }
+    if ($value === strtoupper($value)) {
+        return 'Do not use all capital letters.';
+    }
+    if (preg_match('/(.)\1\1/iu', $value)) {
+        return 'Do not use three identical letters in a row.';
+    }
+    if (!preg_match('/^(?:[A-ZÑ][a-zñ]+)(?: [A-ZÑ][a-zñ]+)*$/u', $value)) {
+        return 'Each word must use Title Case.';
+    }
+    return null;
+}
+
+function valid_email(string $email): ?string
+{
+    if ($email === '' || str_contains($email, ' ')) {
+        return 'Enter a valid email address without spaces.';
+    }
+    if (strlen($email) > 100 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        return 'Enter a valid email address without spaces.';
+    }
+    return null;
+}
+
+function valid_purok(string $value): ?string
+{
+    $value = trim($value);
+    if (strlen($value) < 3 || strlen($value) > 50 || !preg_match('/^[A-Za-z0-9 ]+$/', $value) || preg_match('/\s{2,}/', $value)) {
+        return 'Purok / Street must be 3 to 50 letters, digits, and single spaces.';
+    }
+    return null;
+}
+
+function valid_place(string $value, string $label): ?string
+{
+    $value = trim($value);
+    if ($value === '') {
+        return $label . ' is required.';
+    }
+    if (strlen($value) < 2 || strlen($value) > 50 || !preg_match('/^[A-Za-zÑñ ]+$/u', $value) || preg_match('/\s{2,}/', $value)) {
+        return $label . ' must use letters and single spaces.';
+    }
+    if (!preg_match('/^(?:[A-ZÑ][a-zñ]+)(?: [A-ZÑ][a-zñ]+)*$/u', $value)) {
+        return $label . ' must use Title Case.';
+    }
+    return null;
+}
+
+function valid_zip(string $value): ?string
+{
+    if (!preg_match('/^\d{4}$/', $value)) {
+        return 'ZIP Code must be exactly 4 digits.';
     }
     return null;
 }
@@ -543,7 +632,7 @@ function count_recent_ip_failures(): int
     $since = gmdate('c', time() - IP_FAIL_WINDOW);
     $stmt = db()->prepare(
         "SELECT COUNT(*) FROM activity_logs
-         WHERE ip_address = ? AND success = 0 AND event_type IN ('login_fail', 'otp_fail', 'security_answer_fail')
+         WHERE ip_address = ? AND success = 0 AND event_type IN ('LOGIN_FAILED', 'OTP_FAILED', 'login_fail', 'otp_fail', 'security_answer_fail')
            AND created_at >= ?"
     );
     $stmt->execute([client_ip(), $since]);
@@ -555,19 +644,19 @@ function maybe_block_ip(): void
     if (count_recent_ip_failures() >= IP_FAIL_THRESHOLD) {
         db()->prepare('INSERT INTO ip_blocks (ip_address, blocked_until, reason) VALUES (?, ?, ?)')
             ->execute([client_ip(), time() + IP_BLOCK_SECONDS, '10 failed attempts within 10 minutes']);
-        log_event('ip_blocked', null, '', true, client_ip());
+        log_event('IP_BLOCKED', null, '', true, client_ip());
     }
 }
 
 function lockout_seconds_for(int $fails): int
 {
-    if ($fails >= LOCK_TIER3_FAILS) {
+    if ($fails === LOCK_TIER3_FAILS || $fails > LOCK_TIER3_FAILS) {
         return LOCK_TIER3_SECONDS;
     }
-    if ($fails >= LOCK_TIER2_FAILS) {
+    if ($fails === LOCK_TIER2_FAILS) {
         return LOCK_TIER2_SECONDS;
     }
-    if ($fails >= LOCK_TIER1_FAILS) {
+    if ($fails === LOCK_TIER1_FAILS) {
         return LOCK_TIER1_SECONDS;
     }
     return 0;
@@ -582,12 +671,19 @@ function register_failed_login(?array $user, string $username): void
         $until = $seconds > 0 ? time() + $seconds : 0;
         db()->prepare('UPDATE users SET failed_logins = ?, lockout_until = ? WHERE id = ?')
             ->execute([$fails, $until, $user['id']]);
-        if (in_array($fails, [LOCK_TIER1_FAILS, LOCK_TIER2_FAILS, LOCK_TIER3_FAILS], true)) {
+        if ($fails === LOCK_TIER1_FAILS) {
+            log_event('LOCKOUT_TIER_1', (int) $user['id'], (string) $user['username'], false, '15 second lockout');
+            send_security_alert($user, $fails);
+        } elseif ($fails === LOCK_TIER2_FAILS) {
+            log_event('LOCKOUT_TIER_2', (int) $user['id'], (string) $user['username'], false, '30 second lockout');
+            send_security_alert($user, $fails);
+        } elseif ($fails === LOCK_TIER3_FAILS) {
+            log_event('LOCKOUT_TIER_3', (int) $user['id'], (string) $user['username'], false, '60 second lockout');
             send_security_alert($user, $fails);
         }
     }
     $_SESSION['login_fails'] = (int) ($_SESSION['login_fails'] ?? 0) + 1;
-    log_event('login_fail', $user['id'] ?? null, $username, false, 'Invalid credentials');
+    log_event('LOGIN_FAILED', isset($user['id']) ? (int) $user['id'] : null, $username, false, 'Invalid credentials');
     maybe_block_ip();
 }
 
@@ -688,16 +784,21 @@ function send_security_alert(array $user, int $fails): void
     if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
         return;
     }
-    $body = '<p>We noticed failed sign-in attempts on your Stitching Atelier account.</p>'
+    $host = (string) ($_SERVER['HTTP_HOST'] ?? 'localhost');
+    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $base = rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/'))), '/');
+    $resetLink = $scheme . '://' . $host . $base . '/forgot.php';
+    $body = '<p>We noticed failed sign-in attempts on your ' . e(SYSTEM_NAME) . ' account.</p>'
         . '<ul>'
         . '<li>Failed attempts: ' . (int) $fails . '</li>'
-        . '<li>Date and time: ' . e(date('Y-m-d H:i:s')) . '</li>'
+        . '<li>Date and time: ' . e(ph_now()) . '</li>'
         . '<li>IP address: ' . e(client_ip()) . '</li>'
         . '<li>Browser: ' . e(user_agent()) . '</li>'
         . '</ul>'
-        . '<p>If this was not you, use Forgot Password on the login page to recover your account. Never share your password or OTP.</p>';
+        . '<p>If this was not you, reset your password: <a href="' . e($resetLink) . '">Forgot Password? Reset Here</a>.</p>'
+        . '<p>Never share your password or one-time PIN.</p>';
     send_mail($email, 'Security alert for your Atelier account', $body);
-    log_event('alert_email', (int) $user['id'], (string) $user['username'], true, 'lockout tier ' . $fails);
+    log_event('ALERT_EMAIL_SENT', (int) $user['id'], (string) $user['username'], true, 'lockout tier ' . $fails);
 }
 
 function create_otp(int $userId, string $purpose): string
@@ -715,16 +816,25 @@ function otp_resend_count(int $userId, string $purpose): int
     $since = time() - OTP_RESEND_WINDOW;
     $stmt = db()->prepare('SELECT COUNT(*) FROM otps WHERE user_id = ? AND purpose = ? AND created_at >= ?');
     $stmt->execute([$userId, $purpose, $since]);
-    return (int) $stmt->fetchColumn();
+    $total = (int) $stmt->fetchColumn();
+    return max(0, $total - 1);
 }
 
 function send_otp_email(array $user, string $code, string $purpose): void
 {
-    $body = '<p>Your Stitching Atelier verification code is:</p>'
+    $labels = [
+        'register' => 'account verification',
+        'login' => 'login verification',
+        'reset' => 'password reset',
+    ];
+    $label = $labels[$purpose] ?? $purpose;
+    $expiresAt = (new DateTime('@' . (time() + OTP_TTL_SECONDS)))->setTimezone(new DateTimeZone('Asia/Manila'))->format('Y-m-d H:i:s') . ' PHT';
+    $body = '<p>' . e(SYSTEM_NAME) . ' sent this one-time PIN for ' . e($label) . '.</p>'
         . '<p style="font-size:28px;letter-spacing:6px"><strong>' . e($code) . '</strong></p>'
-        . '<p>This code expires in 5 minutes and can be used only once. Purpose: ' . e($purpose) . '.</p>';
-    send_mail((string) $user['email'], 'Your Atelier verification code', $body);
-    log_event('otp_sent', (int) $user['id'], (string) $user['username'], true, $purpose);
+        . '<p>This PIN expires at ' . e($expiresAt) . ' (5 minutes) and can be used only once.</p>'
+        . '<p>If you did not request this code, ignore this email. We will never email your password.</p>';
+    send_mail((string) $user['email'], SYSTEM_NAME . ' one-time PIN', $body);
+    log_event('OTP_SENT', (int) $user['id'], (string) $user['username'], true, $label);
 }
 
 function captcha_ok(): bool

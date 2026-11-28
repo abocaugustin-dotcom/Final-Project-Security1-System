@@ -5,7 +5,7 @@ require_once __DIR__ . '/includes/config.php';
 
 $user = current_user();
 if ($user) {
-    log_event('logout', (int) $user['id'], (string) $user['username'], true, 'User signed out');
+    log_event('LOGOUT', (int) $user['id'], (string) $user['username'], true, 'User signed out');
 }
 
 $_SESSION = [];

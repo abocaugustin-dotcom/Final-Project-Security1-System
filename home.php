@@ -11,7 +11,7 @@ if (current_user()) {
 render_header('Home', 'home', true);
 ?>
 <section class="hero-home">
-  <p class="eyebrow accent">Secure tailoring workspace</p>
+  <p class="eyebrow accent"><?= e(SYSTEM_NAME) ?></p>
   <h1>The Art of Bespoke Fit</h1>
   <p>Register an atelier account, verify your email, and manage fittings with protected personal records.</p>
   <div class="hero-buttons">

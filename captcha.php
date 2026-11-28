@@ -3,8 +3,38 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/config.php';
 
-$code = strtoupper(substr(bin2hex(random_bytes(4)), 0, 5));
+$code = strtoupper(substr(bin2hex(random_bytes(5)), 0, 5));
 $_SESSION['captcha_code'] = $code;
+
+if (function_exists('imagecreatetruecolor') && function_exists('imagepng')) {
+    $image = imagecreatetruecolor(220, 52);
+    $background = imagecolorallocate($image, 42, 27, 18);
+    $textColor = imagecolorallocate($image, 245, 212, 166);
+    $noiseColor = imagecolorallocate($image, 122, 90, 58);
+    imagefill($image, 0, 0, $background);
+
+    for ($i = 0; $i < 12; $i++) {
+        imageline(
+            $image,
+            random_int(0, 220),
+            random_int(0, 52),
+            random_int(0, 220),
+            random_int(0, 52),
+            $noiseColor
+        );
+    }
+
+    $font = 5;
+    foreach (str_split($code) as $i => $char) {
+        imagestring($image, $font, 28 + ($i * 34) + random_int(-2, 2), 16 + random_int(-3, 3), $char, $textColor);
+    }
+
+    header('Content-Type: image/png');
+    header('Cache-Control: no-store, no-cache, must-revalidate');
+    imagepng($image);
+    imagedestroy($image);
+    exit;
+}
 
 header('Content-Type: image/svg+xml; charset=UTF-8');
 header('Cache-Control: no-store, no-cache, must-revalidate');
