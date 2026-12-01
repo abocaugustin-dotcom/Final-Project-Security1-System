@@ -141,7 +141,7 @@ document.addEventListener('DOMContentLoaded', () => {
           message = 'This field is required.';
         } else {
           const validName = /^[A-Za-zÑñ]+(?: [A-Za-zÑñ]+)*$/.test(value) &&
-            value.length >= 2 && value.length <= 50 &&
+            value.length <= 50 &&
             value !== value.toUpperCase() &&
             !/(.)\1\1/i.test(value) &&
             value.replace(/\b\w/g, (letter) => letter.toUpperCase()) === value;
@@ -179,8 +179,8 @@ document.addEventListener('DOMContentLoaded', () => {
       } else if (name === 'password') {
         if (!value) {
           message = touched ? 'Password is required.' : '';
-        } else if (value.length < 8 || value.length > 64) {
-          message = 'Password must be 8 to 64 characters.';
+        } else if (value.length < 8) {
+          message = 'Password must be at least 8 characters.';
         } else if (strengthValue(value) === 'Weak') {
           message = 'Weak passwords cannot be submitted.';
         }

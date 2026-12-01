@@ -18,8 +18,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors['form'] = 'Your session expired. Please try again.';
         log_event('CSRF_REJECTED', $userId, '', false, 'change password');
     } else {
-        if (strlen($password) < PASSWORD_MIN || strlen($password) > PASSWORD_MAX) {
-            $errors['password'] = 'Password must be 8 to 64 characters.';
+        if (strlen($password) < PASSWORD_MIN) {
+            $errors['password'] = 'Password must be at least 8 characters.';
         } elseif (password_strength($password) === 'Weak') {
             $errors['password'] = 'Weak passwords cannot be submitted.';
         }
@@ -77,7 +77,7 @@ render_header('Change Password', 'login', true);
     <div class="field-group">
       <label for="new-password"><?= required_label('New password') ?></label>
       <div class="input-wrapper password-field<?= input_error_class($errors, 'password') ?>">
-        <input id="new-password" type="password" name="password" required />
+        <input id="new-password" type="password" name="password" minlength="8" required />
         <button type="button" class="toggle-password" aria-label="Show password">Show</button>
       </div>
       <div class="strength-meter" data-strength-for="new-password">Strength: <span>Weak</span></div>

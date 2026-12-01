@@ -19,7 +19,8 @@ if (!$user) {
 }
 
 $errors = [];
-$info = 'A 6-digit one-time PIN was sent to your email. It expires in 5 minutes.';
+$info = (string) ($_SESSION['otp_delivery_notice'] ?? 'Enter the one-time PIN sent to your email.');
+unset($_SESSION['otp_delivery_notice']);
 $otpStmt = db()->prepare('SELECT * FROM otps WHERE user_id = ? AND purpose = ? AND used = 0 ORDER BY id DESC LIMIT 1');
 $otpStmt->execute([$userId, $purpose]);
 $otp = $otpStmt->fetch();
@@ -34,8 +35,8 @@ if (isset($_POST['resend'])) {
         $errors['form'] = 'Maximum of 3 PIN resends within 15 minutes reached.';
     } else {
         $code = create_otp($userId, $purpose);
-        send_otp_email($user, $code, $purpose);
-        $info = 'A new one-time PIN was sent.';
+        $sent = send_otp_email($user, $code, $purpose);
+        $info = otp_delivery_message($sent);
         $otpStmt->execute([$userId, $purpose]);
         $otp = $otpStmt->fetch();
     }

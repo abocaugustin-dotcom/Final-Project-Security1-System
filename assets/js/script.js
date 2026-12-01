@@ -111,7 +111,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
-  const validateUsername = (username) => /^[a-zA-Z0-9._]{3,30}$/.test(username);
+  const validateUsername = (username) => /^[A-Za-z][A-Za-z0-9]{5,19}$/.test(username);
 
   forms.forEach((form) => {
     const inputs = form.querySelectorAll('input');
@@ -125,7 +125,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (input.name === 'username' && !validateUsername(input.value.trim())) {
-          showError(input, 'Username must be 3–30 letters, numbers, dots, or underscores.');
+          showError(input, 'Username must be 6–20 characters, start with a letter, and use letters and numbers only.');
           return;
         }
 
@@ -147,7 +147,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (input.name === 'username' && !validateUsername(input.value.trim())) {
-          showError(input, 'Username must be 3–30 letters, numbers, dots, or underscores.');
+          showError(input, 'Username must be 6–20 characters, start with a letter, and use letters and numbers only.');
           isValid = false;
           return;
         }

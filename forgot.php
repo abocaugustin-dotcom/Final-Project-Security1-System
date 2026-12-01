@@ -22,6 +22,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$ipBlock) {
     } elseif (($_POST['stage'] ?? '') === 'user') {
         if (trim($username) === '') {
             $errors['username'] = 'Username is required.';
+        } elseif (strlen($username) < USERNAME_MIN || strlen($username) > USERNAME_MAX) {
+            $errors['username'] = 'Username must be 6–20 characters.';
         }
         if (!captcha_ok()) {
             $errors['captcha'] = 'CAPTCHA is incorrect.';
@@ -65,7 +67,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$ipBlock) {
                 $errors['answer'] = 'The security answer is incorrect.';
             } else {
                 $code = create_otp((int) $user['id'], 'reset');
-                send_otp_email($user, $code, 'reset');
+                $sent = send_otp_email($user, $code, 'reset');
+                $_SESSION['otp_delivery_notice'] = otp_delivery_message($sent);
                 log_event('RESET_REQUESTED', (int) $user['id'], (string) $user['username'], true, 'Security answer verified');
                 $_SESSION['pending_user_id'] = (int) $user['id'];
                 $_SESSION['pending_purpose'] = 'reset';
@@ -100,7 +103,7 @@ render_header('Forgot Password', 'login', true);
     <div class="field-group">
       <label for="forgot-username"><?= required_label('Username') ?></label>
       <div class="input-wrapper<?= input_error_class($errors, 'username') ?>">
-        <input id="forgot-username" name="username" value="<?= e($username) ?>" required />
+        <input id="forgot-username" name="username" minlength="6" maxlength="20" value="<?= e($username) ?>" required />
       </div>
       <?= field_error_html($errors, 'username') ?>
     </div>

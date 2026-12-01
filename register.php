@@ -136,8 +136,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (strlen($values['fabric_notes']) < 3) {
         $errors['fabric_notes'] = 'Please describe preferred fabrics or notes.';
     }
-    if (strlen($password) < PASSWORD_MIN || strlen($password) > PASSWORD_MAX) {
-        $errors['password'] = 'Password must be 8 to 64 characters.';
+    if (strlen($password) < PASSWORD_MIN) {
+        $errors['password'] = 'Password must be at least 8 characters.';
     } elseif (password_strength($password) === 'Weak') {
         $errors['password'] = 'Weak passwords cannot be submitted.';
     }
@@ -242,10 +242,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $user = find_user_by_username($values['username']);
         $code = create_otp($userId, 'register');
+        $sent = false;
         if ($user) {
-            send_otp_email($user, $code, 'register');
+            $sent = send_otp_email($user, $code, 'register');
         }
-        log_event('REGISTERED', $userId, $values['username'], true, 'Account created, one-time PIN sent');
+        $_SESSION['otp_delivery_notice'] = otp_delivery_message($sent);
+        log_event('REGISTERED', $userId, $values['username'], true, $sent ? 'Account created, verification PIN delivered' : 'Account created, verification PIN not delivered');
         $_SESSION['pending_user_id'] = $userId;
         $_SESSION['pending_purpose'] = 'register';
         redirect('verify_otp.php');
@@ -275,14 +277,14 @@ render_header('Register', 'register', true);
       <div class="field-group">
         <label for="first_name"><?= required_label('First Name') ?></label>
         <div class="input-wrapper<?= input_error_class($errors, 'first_name') ?>">
-          <input id="first_name" name="first_name" value="<?= e($values['first_name']) ?>" required />
+          <input id="first_name" name="first_name" maxlength="50" value="<?= e($values['first_name']) ?>" required />
         </div>
         <?= field_error_html($errors, 'first_name') ?>
       </div>
       <div class="field-group">
         <label for="middle_name"><?= required_label('Middle Name', false) ?></label>
         <div class="input-wrapper<?= input_error_class($errors, 'middle_name') ?>">
-          <input id="middle_name" name="middle_name" value="<?= e($values['middle_name']) ?>" />
+          <input id="middle_name" name="middle_name" maxlength="50" value="<?= e($values['middle_name']) ?>" />
         </div>
         <?= field_error_html($errors, 'middle_name') ?>
       </div>
@@ -291,14 +293,14 @@ render_header('Register', 'register', true);
       <div class="field-group">
         <label for="family_name"><?= required_label('Family Name') ?></label>
         <div class="input-wrapper<?= input_error_class($errors, 'family_name') ?>">
-          <input id="family_name" name="family_name" value="<?= e($values['family_name']) ?>" required />
+          <input id="family_name" name="family_name" maxlength="50" value="<?= e($values['family_name']) ?>" required />
         </div>
         <?= field_error_html($errors, 'family_name') ?>
       </div>
       <div class="field-group">
         <label for="name_extension"><?= required_label('Name Extension', false) ?></label>
         <div class="input-wrapper<?= input_error_class($errors, 'name_extension') ?>">
-          <input id="name_extension" name="name_extension" value="<?= e($values['name_extension']) ?>" placeholder="Jr or III" />
+          <input id="name_extension" name="name_extension" maxlength="50" value="<?= e($values['name_extension']) ?>" placeholder="Jr or III" />
         </div>
         <?= field_error_html($errors, 'name_extension') ?>
       </div>
@@ -375,7 +377,7 @@ render_header('Register', 'register', true);
       <div class="field-group">
         <label for="username"><?= required_label('Username') ?></label>
         <div class="input-wrapper<?= input_error_class($errors, 'username') ?>">
-          <input id="username" name="username" maxlength="20" value="<?= e($values['username']) ?>" required />
+          <input id="username" name="username" minlength="6" maxlength="20" value="<?= e($values['username']) ?>" required />
         </div>
         <small class="field-hint" id="username-status"></small>
         <?= field_error_html($errors, 'username') ?>
@@ -385,7 +387,7 @@ render_header('Register', 'register', true);
       <div class="field-group">
         <label for="register-password"><?= required_label('Password') ?></label>
         <div class="input-wrapper password-field<?= input_error_class($errors, 'password') ?>">
-          <input id="register-password" type="password" name="password" required />
+          <input id="register-password" type="password" name="password" minlength="8" required />
           <button type="button" class="toggle-password" aria-label="Show password">Show</button>
         </div>
         <div class="strength-meter" data-strength-for="register-password">Strength: <span>Weak</span></div>

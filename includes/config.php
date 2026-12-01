@@ -12,8 +12,6 @@ const SYSTEM_NAME = 'Stitching Atelier';
 const USERNAME_MIN = 6;
 const USERNAME_MAX = 20;
 const PASSWORD_MIN = 8;
-const PASSWORD_MAX = 64;
-const NAME_MIN = 2;
 const NAME_MAX = 50;
 const FORGOT_AFTER_FAILS = 2;
 const LOCK_TIER1_FAILS = 3;
@@ -535,8 +533,8 @@ function valid_name(string $value, bool $required): ?string
     if ($value === '') {
         return $required ? 'This field is required.' : null;
     }
-    if (strlen($value) < NAME_MIN || strlen($value) > NAME_MAX) {
-        return 'Must be 2 to 50 characters.';
+    if (strlen($value) > NAME_MAX) {
+        return 'Must be 50 characters or fewer.';
     }
     if (preg_match('/\s{2,}/', $value)) {
         return 'Do not use double spaces.';
@@ -550,7 +548,7 @@ function valid_name(string $value, bool $required): ?string
     if (preg_match('/(.)\1\1/iu', $value)) {
         return 'Do not use three identical letters in a row.';
     }
-    if (!preg_match('/^(?:[A-ZÑ][a-zñ]+)(?: [A-ZÑ][a-zñ]+)*$/u', $value)) {
+    if (!preg_match('/^(?:[A-ZÑ][a-zñ]*)(?: [A-ZÑ][a-zñ]*)*$/u', $value)) {
         return 'Each word must use Title Case.';
     }
     return null;
@@ -693,22 +691,30 @@ function clear_login_failures(int $userId): void
     $_SESSION['login_fails'] = 0;
 }
 
+function smtp_is_configured(): bool
+{
+    $cfg = secrets();
+    return trim((string) ($cfg['smtp_host'] ?? '')) !== ''
+        && trim((string) ($cfg['smtp_user'] ?? '')) !== ''
+        && (string) ($cfg['smtp_pass'] ?? '') !== '';
+}
+
 function send_mail(string $to, string $subject, string $body): bool
 {
-    $dir = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'mail';
-    if (!is_dir($dir)) {
-        mkdir($dir, 0755, true);
-    }
-    $filename = $dir . DIRECTORY_SEPARATOR . date('Ymd_His') . '_' . preg_replace('/[^a-z0-9]+/i', '_', $to) . '.html';
-    $html = '<h2>' . e($subject) . '</h2><p>To: ' . e($to) . '</p>' . $body;
-    file_put_contents($filename, $html);
-
-    $cfg = secrets();
-    $host = trim((string) ($cfg['smtp_host'] ?? ''));
-    $user = trim((string) ($cfg['smtp_user'] ?? ''));
-    $pass = (string) ($cfg['smtp_pass'] ?? '');
-    if ($host === '' || $user === '' || $pass === '') {
-        return true;
+    if (!smtp_is_configured()) {
+        $dir = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'mail';
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+            error_log('SMTP is not configured and the local demo mail directory could not be created.');
+            return false;
+        }
+        $filename = $dir . DIRECTORY_SEPARATOR . date('Ymd_His') . '_' . preg_replace('/[^a-z0-9]+/i', '_', $to) . '.html';
+        $html = '<h2>' . e($subject) . '</h2><p>To: ' . e($to) . '</p>' . $body;
+        if (file_put_contents($filename, $html) === false) {
+            error_log('SMTP is not configured and the local demo email could not be saved.');
+        } else {
+            error_log('SMTP is not configured; email was saved only to the local demo mail directory.');
+        }
+        return false;
     }
 
     return smtp_send($to, $subject, $body);
@@ -717,16 +723,22 @@ function send_mail(string $to, string $subject, string $body): bool
 function smtp_send(string $to, string $subject, string $html): bool
 {
     $cfg = secrets();
-    $host = (string) $cfg['smtp_host'];
+    $host = trim((string) $cfg['smtp_host']);
     $port = (int) ($cfg['smtp_port'] ?? 587);
     $user = (string) $cfg['smtp_user'];
     $pass = (string) $cfg['smtp_pass'];
-    $from = (string) ($cfg['smtp_from'] ?: $user);
+    $from = trim((string) ($cfg['smtp_from'] ?? '')) ?: $user;
     $fromName = (string) ($cfg['smtp_from_name'] ?? 'Stitching Atelier');
+
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL) || !filter_var($from, FILTER_VALIDATE_EMAIL)) {
+        error_log('SMTP mail rejected because the sender or recipient address is invalid.');
+        return false;
+    }
 
     $errno = 0;
     $errstr = '';
-    $socket = @stream_socket_client('tcp://' . $host . ':' . $port, $errno, $errstr, 20, STREAM_CLIENT_CONNECT);
+    $transport = $port === 465 ? 'ssl://' : 'tcp://';
+    $socket = @stream_socket_client($transport . $host . ':' . $port, $errno, $errstr, 20, STREAM_CLIENT_CONNECT);
     if (!$socket) {
         error_log('SMTP connect failed: ' . $errstr);
         return false;
@@ -735,7 +747,7 @@ function smtp_send(string $to, string $subject, string $html): bool
 
     $read = static function () use ($socket): string {
         $data = '';
-        while ($line = fgets($socket, 515)) {
+        while (($line = fgets($socket, 515)) !== false) {
             $data .= $line;
             if (isset($line[3]) && $line[3] === ' ') {
                 break;
@@ -743,39 +755,65 @@ function smtp_send(string $to, string $subject, string $html): bool
         }
         return $data;
     };
-    $cmd = static function (string $line) use ($socket, $read): string {
-        fwrite($socket, $line . "\r\n");
-        return $read();
+    $expect = static function (string $response, array $codes, string $stage): bool {
+        $code = (int) substr($response, 0, 3);
+        if (!in_array($code, $codes, true)) {
+            error_log('SMTP ' . $stage . ' failed with response code ' . ($code ?: 'unknown') . '.');
+            return false;
+        }
+        return true;
+    };
+    $command = static function (string $line, array $codes, string $stage) use ($socket, $read, $expect): bool {
+        if (fwrite($socket, $line . "\r\n") === false) {
+            error_log('SMTP ' . $stage . ' command could not be written.');
+            return false;
+        }
+        return $expect($read(), $codes, $stage);
     };
 
-    $read();
-    $cmd('EHLO localhost');
-    $cmd('STARTTLS');
-    $crypto = STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT;
-    if (!@stream_socket_enable_crypto($socket, true, $crypto)) {
+    try {
+        if (!$expect($read(), [220], 'greeting')
+            || !$command('EHLO localhost', [250], 'EHLO')) {
+            return false;
+        }
+
+        if ($port !== 465) {
+            if (!$command('STARTTLS', [220], 'STARTTLS')
+                || !@stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) {
+                error_log('SMTP TLS negotiation failed.');
+                return false;
+            }
+            if (!$command('EHLO localhost', [250], 'EHLO after TLS')) {
+                return false;
+            }
+        }
+
+        if (!$command('AUTH LOGIN', [334], 'AUTH LOGIN')
+            || !$command(base64_encode($user), [334], 'SMTP username')
+            || !$command(base64_encode($pass), [235], 'SMTP password')
+            || !$command('MAIL FROM:<' . $from . '>', [250], 'MAIL FROM')
+            || !$command('RCPT TO:<' . $to . '>', [250, 251], 'RCPT TO')
+            || !$command('DATA', [354], 'DATA')) {
+            return false;
+        }
+
+        $fromName = str_replace(["\r", "\n"], '', $fromName);
+        $subject = str_replace(["\r", "\n"], '', $subject);
+        $headers = 'From: ' . $fromName . ' <' . $from . ">\r\n";
+        $headers .= 'To: <' . $to . ">\r\n";
+        $headers .= 'Subject: ' . $subject . "\r\n";
+        $headers .= "MIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n";
+        $message = preg_replace('/(?m)^\./', '..', $headers . $html);
+        if (fwrite($socket, $message . "\r\n.\r\n") === false
+            || !$expect($read(), [250], 'message delivery')) {
+            return false;
+        }
+
+        $command('QUIT', [221], 'QUIT');
+        return true;
+    } finally {
         fclose($socket);
-        return false;
     }
-    $cmd('EHLO localhost');
-    $cmd('AUTH LOGIN');
-    $cmd(base64_encode($user));
-    $auth = $cmd(base64_encode($pass));
-    if (strpos($auth, '235') !== 0) {
-        fclose($socket);
-        return false;
-    }
-    $cmd('MAIL FROM:<' . $from . '>');
-    $cmd('RCPT TO:<' . $to . '>');
-    $cmd('DATA');
-    $headers = 'From: ' . $fromName . ' <' . $from . ">\r\n";
-    $headers .= 'To: <' . $to . ">\r\n";
-    $headers .= 'Subject: ' . $subject . "\r\n";
-    $headers .= "MIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n";
-    fwrite($socket, $headers . $html . "\r\n.\r\n");
-    $read();
-    $cmd('QUIT');
-    fclose($socket);
-    return true;
 }
 
 function send_security_alert(array $user, int $fails): void
@@ -797,8 +835,8 @@ function send_security_alert(array $user, int $fails): void
         . '</ul>'
         . '<p>If this was not you, reset your password: <a href="' . e($resetLink) . '">Forgot Password? Reset Here</a>.</p>'
         . '<p>Never share your password or one-time PIN.</p>';
-    send_mail($email, 'Security alert for your Atelier account', $body);
-    log_event('ALERT_EMAIL_SENT', (int) $user['id'], (string) $user['username'], true, 'lockout tier ' . $fails);
+    $sent = send_mail($email, 'Security alert for your Atelier account', $body);
+    log_event('ALERT_EMAIL_SENT', (int) $user['id'], (string) $user['username'], $sent, 'lockout tier ' . $fails);
 }
 
 function create_otp(int $userId, string $purpose): string
@@ -820,7 +858,7 @@ function otp_resend_count(int $userId, string $purpose): int
     return max(0, $total - 1);
 }
 
-function send_otp_email(array $user, string $code, string $purpose): void
+function send_otp_email(array $user, string $code, string $purpose): bool
 {
     $labels = [
         'register' => 'account verification',
@@ -833,8 +871,24 @@ function send_otp_email(array $user, string $code, string $purpose): void
         . '<p style="font-size:28px;letter-spacing:6px"><strong>' . e($code) . '</strong></p>'
         . '<p>This PIN expires at ' . e($expiresAt) . ' (5 minutes) and can be used only once.</p>'
         . '<p>If you did not request this code, ignore this email. We will never email your password.</p>';
-    send_mail((string) $user['email'], SYSTEM_NAME . ' one-time PIN', $body);
-    log_event('OTP_SENT', (int) $user['id'], (string) $user['username'], true, $label);
+    $sent = send_mail((string) $user['email'], SYSTEM_NAME . ' one-time PIN', $body);
+    if (!$sent && smtp_is_configured()) {
+        db()->prepare('UPDATE otps SET used = 1 WHERE user_id = ? AND purpose = ? AND used = 0')
+            ->execute([(int) $user['id'], $purpose]);
+    }
+    log_event($sent ? 'OTP_SENT' : 'OTP_SEND_FAILED', (int) $user['id'], (string) $user['username'], $sent, $label);
+    return $sent;
+}
+
+function otp_delivery_message(bool $sent): string
+{
+    if ($sent) {
+        return 'A 6-digit one-time PIN was sent to your email. It expires in 5 minutes.';
+    }
+    if (smtp_is_configured()) {
+        return 'The email server could not deliver your PIN. Check the Gmail SMTP settings and app password, then request a new PIN.';
+    }
+    return 'Gmail SMTP is not configured. A local demo copy may be available in data/mail; configure SMTP to receive PINs in your inbox.';
 }
 
 function captcha_ok(): bool

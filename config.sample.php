@@ -2,6 +2,7 @@
 /**
  * Sample configuration for Stitching Atelier.
  * Copy values into includes/secrets.php. Never commit real passwords.
+ * For Gmail, enable 2-Step Verification and use a Google App Password for smtp_pass.
  */
 return [
     'db_host' => '127.0.0.1',

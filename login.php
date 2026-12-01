@@ -44,9 +44,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$ipBlock) {
     } else {
         if ($username === '') {
             $errors['username'] = 'Username is required.';
+        } elseif (strlen($username) < USERNAME_MIN || strlen($username) > USERNAME_MAX) {
+            $errors['username'] = 'Username must be 6–20 characters.';
         }
         if ($password === '') {
             $errors['password'] = 'Password is required.';
+        } elseif (strlen($password) < PASSWORD_MIN) {
+            $errors['password'] = 'Password must be at least 8 characters.';
         }
         if (!captcha_ok()) {
             $errors['captcha'] = 'CAPTCHA is incorrect.';
@@ -60,7 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$ipBlock) {
                 $errors['form'] = 'Account locked. Please wait for the countdown to finish.';
             } elseif (!$user || !password_verify($password, (string) $user['password_hash'])) {
                 register_failed_login($user, $username);
-                if ($user && (int) $user['lockout_until'] <= $now) {
+                if ($user) {
                     $fails = (int) $user['failed_logins'] + 1;
                     $secs = lockout_seconds_for($fails);
                     if ($secs > 0) {
@@ -70,16 +74,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$ipBlock) {
                 $errors['form'] = 'Invalid username or password.';
             } elseif ((int) $user['is_active'] !== 1) {
                 $code = create_otp((int) $user['id'], 'register');
-                send_otp_email($user, $code, 'register');
+                $sent = send_otp_email($user, $code, 'register');
+                $_SESSION['otp_delivery_notice'] = otp_delivery_message($sent);
                 $_SESSION['pending_user_id'] = (int) $user['id'];
                 $_SESSION['pending_purpose'] = 'register';
                 redirect('verify_otp.php');
             } else {
                 $code = create_otp((int) $user['id'], 'login');
-                send_otp_email($user, $code, 'login');
+                $sent = send_otp_email($user, $code, 'login');
+                $_SESSION['otp_delivery_notice'] = otp_delivery_message($sent);
                 $_SESSION['pending_user_id'] = (int) $user['id'];
                 $_SESSION['pending_purpose'] = 'login';
-                log_event('OTP_SENT', (int) $user['id'], $username, true, 'Password accepted, login PIN sent');
                 redirect('verify_otp.php');
             }
         }
@@ -106,14 +111,14 @@ render_header('Log-in', 'login', true);
     <div class="field-group">
       <label for="login-username"><?= required_label('Username') ?></label>
       <div class="input-wrapper<?= input_error_class($errors, 'username') ?>">
-        <input id="login-username" name="username" value="<?= e($username) ?>" autocomplete="username" required <?= $locked ? 'disabled' : '' ?> />
+        <input id="login-username" name="username" minlength="6" maxlength="20" value="<?= e($username) ?>" autocomplete="username" required <?= $locked ? 'disabled' : '' ?> />
       </div>
       <?= field_error_html($errors, 'username') ?>
     </div>
     <div class="field-group">
       <label for="login-password"><?= required_label('Password') ?></label>
       <div class="input-wrapper password-field<?= input_error_class($errors, 'password') ?>">
-        <input id="login-password" type="password" name="password" autocomplete="current-password" required <?= $locked ? 'disabled' : '' ?> />
+        <input id="login-password" type="password" name="password" minlength="8" autocomplete="current-password" required <?= $locked ? 'disabled' : '' ?> />
         <button type="button" class="toggle-password" aria-label="Show password">Show</button>
       </div>
       <?= field_error_html($errors, 'password') ?>
